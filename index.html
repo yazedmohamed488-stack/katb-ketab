@@ -6,12 +6,7 @@
   <title>Noura &amp; Mahmoud | Katb Ketab Invitation</title>
 
   <!-- Priority Preload For Audio Track Before Envelope Media -->
-  <link
-    rel="preload"
-    as="audio"
-    href="https://raw.githubusercontent.com/yazedmohamed488-stack/katb-ketab-invitation/main/%D8%B2%D9%81%D8%A9%20%D8%A8%D8%B0%D9%83%D8%B1%20%D8%A7%D9%84%D9%84%D9%87%20%D8%A7%D9%85%D9%8A%D9%85%D9%87%20%D8%B7%D8%A7%D9%84%D8%A8%20%2B%20%D9%87%D8%A8%20%D8%A7%D9%84%D8%B3%D8%B9%D8%AF%20%D8%B2%D9%8A%D9%86%D9%87%20%D8%B9%D9%85%D8%A7%D8%AF%20__%20%D8%B2%D9%81%D8%A7%D8%AA%202026%20%D8%A8%D8%AF%D9%88%D9%86%20%D8%AD%D9%82%D9%88%D9%82%20%D8%A8%D8%AF%D9%88%D9%86%20%D8%A7%D8%B3%D9%85%20_%20%D9%85%D9%83%D8%B3%20%D8%B2%D9%81%D8%A9%20%D8%B9%D8%B1%D9%88%D8%B3%20_%20%D8%AD%D8%B5%D8%B1%D9%8A.mp4"
-    crossorigin="anonymous"
-  />
+  <link rel="preload" as="audio" href="music.mp3" />
 
   <!-- Tailwind CSS -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -263,11 +258,8 @@
   </div>
 
   <!-- Background Music Player (starts when opening invitation) -->
-  <audio id="bgMusicPlayer" preload="auto" playsinline crossorigin="anonymous">
-    <source
-      src="https://raw.githubusercontent.com/yazedmohamed488-stack/katb-ketab-invitation/main/%D8%B2%D9%81%D8%A9%20%D8%A8%D8%B0%D9%83%D8%B1%20%D8%A7%D9%84%D9%84%D9%87%20%D8%A7%D9%85%D9%8A%D9%85%D9%87%20%D8%B7%D8%A7%D9%84%D8%A8%20%2B%20%D9%87%D8%A8%20%D8%A7%D9%84%D8%B3%D8%B9%D8%AF%20%D8%B2%D9%8A%D9%86%D9%87%20%D8%B9%D9%85%D8%A7%D8%AF%20__%20%D8%B2%D9%81%D8%A7%D8%AA%202026%20%D8%A8%D8%AF%D9%88%D9%86%20%D8%AD%D9%82%D9%88%D9%82%20%D8%A8%D8%AF%D9%88%D9%86%20%D8%A7%D8%B3%D9%85%20_%20%D9%85%D9%83%D8%B3%20%D8%B2%D9%81%D8%A9%20%D8%B9%D8%B1%D9%88%D8%B3%20_%20%D8%AD%D8%B5%D8%B1%D9%8A.mp4"
-      type="video/mp4"
-    />
+  <audio id="bgMusicPlayer" preload="auto" playsinline>
+    <source src="music.mp3" type="audio/mpeg" />
   </audio>
 
   <!-- Floating Sound Toggle Button (visible after opening invitation) -->
@@ -1021,7 +1013,7 @@
         };
 
         let scratchAutoRunStarted = false;
-        let scratchAutoRunDone = false;
+        let scratchAutoRunDone = true;
 
         const runAutoScratchSequence = (onComplete) => {
           if (scratchAutoRunStarted) return;
@@ -1258,7 +1250,10 @@
         el.addEventListener('click', (e) => {
           e.stopPropagation();
           startVideoAndSound();
+          startBackgroundMusic();
         });
+        el.addEventListener('pointerup', () => { if (started) startBackgroundMusic(); }, { passive: true });
+        el.addEventListener('touchend', () => { if (started) startBackgroundMusic(); }, { passive: true });
       });
 
       if (videoPlayer) {
@@ -1597,18 +1592,15 @@
     document.addEventListener('DOMContentLoaded', () => {
       syncViewportHeight();
 
-      // Priority 1: Start & preload audio immediately before envelope video/image starts loading
+      // Priority 1: download the whole music file up-front into memory (blob),
+      // so it plays INSTANTLY on the first touch with zero network wait.
       const bgMusic = document.getElementById('bgMusicPlayer');
-      if (bgMusic) {
-        bgMusic.preload = 'auto';
-        bgMusic.load();
-      }
-      startBackgroundMusic();
-
-      // Priority 2: Begin loading envelope video shortly after audio initialization starts
       const openingVideo = document.getElementById('openingVideoPlayer');
+      let envelopeMediaStarted = false;
+
       const beginEnvelopeMediaLoad = () => {
-        if (!openingVideo) return;
+        if (envelopeMediaStarted || !openingVideo) return;
+        envelopeMediaStarted = true;
         const src = openingVideo.getAttribute('data-src') || openingVideo.getAttribute('src');
         if (src && !openingVideo.getAttribute('src')) {
           openingVideo.setAttribute('src', src);
@@ -1616,7 +1608,26 @@
           openingVideo.load();
         }
       };
-      setTimeout(beginEnvelopeMediaLoad, 120);
+
+      if (bgMusic) {
+        const srcEl = bgMusic.querySelector('source');
+        const musicUrl = (srcEl && srcEl.src) || bgMusic.src;
+        bgMusic.preload = 'auto';
+        fetch(musicUrl, { mode: 'cors' })
+          .then((r) => { if (!r.ok) throw new Error('bad'); return r.blob(); })
+          .then((blob) => {
+            const blobUrl = URL.createObjectURL(new Blob([blob], { type: 'audio/mpeg' }));
+            // Only swap if playback has not started yet (avoids restarting the song)
+            if (bgMusic.paused && bgMusic.currentTime === 0) {
+              bgMusic.src = blobUrl;
+              bgMusic.load();
+            }
+          })
+          .catch(() => {})
+          .finally(beginEnvelopeMediaLoad);
+      }
+      // Don't let the music download starve the video forever
+      setTimeout(beginEnvelopeMediaLoad, bgMusic ? 4000 : 120);
 
       initEnvelope();
       initHeroImageFallback();
