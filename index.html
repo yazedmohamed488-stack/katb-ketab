@@ -263,7 +263,7 @@
   </div>
 
   <!-- Background Music Player (starts when opening invitation) -->
-  <audio id="bgMusicPlayer" loop preload="auto" playsinline crossorigin="anonymous">
+  <audio id="bgMusicPlayer" preload="auto" playsinline crossorigin="anonymous">
     <source
       src="https://raw.githubusercontent.com/yazedmohamed488-stack/katb-ketab-invitation/main/%D8%B2%D9%81%D8%A9%20%D8%A8%D8%B0%D9%83%D8%B1%20%D8%A7%D9%84%D9%84%D9%87%20%D8%A7%D9%85%D9%8A%D9%85%D9%87%20%D8%B7%D8%A7%D9%84%D8%A8%20%2B%20%D9%87%D8%A8%20%D8%A7%D9%84%D8%B3%D8%B9%D8%AF%20%D8%B2%D9%8A%D9%86%D9%87%20%D8%B9%D9%85%D8%A7%D8%AF%20__%20%D8%B2%D9%81%D8%A7%D8%AA%202026%20%D8%A8%D8%AF%D9%88%D9%86%20%D8%AD%D9%82%D9%88%D9%82%20%D8%A8%D8%AF%D9%88%D9%86%20%D8%A7%D8%B3%D9%85%20_%20%D9%85%D9%83%D8%B3%20%D8%B2%D9%81%D8%A9%20%D8%B9%D8%B1%D9%88%D8%B3%20_%20%D8%AD%D8%B5%D8%B1%D9%8A.mp4"
       type="video/mp4"
@@ -791,324 +791,64 @@
         .replace(/'/g, '&#39;');
     }
 
-    let audioCtxInstance = null;
-    let audioBufferCache = null;
-    let audioBufferLoading = null;
-    let webAudioSourceNode = null;
-    let webAudioGainNode = null;
-    let webAudioStartOffset = 0;
-    let webAudioStartedAt = 0;
-    let webAudioLoopTimer = null;
-    let synthMelodyTimer = null;
-    let isSynthMusicPlaying = false;
+    // ---- Background music: single audio element, plays once up to 2:30 then stops ----
+    const MAX_MUSIC_SECONDS = 150;
+    let musicFinished = false;
+    let musicPausedByUser = false;
 
-    const getMusicUrl = () => {
-      const bgMusic = document.getElementById('bgMusicPlayer');
-      const sourceEl = bgMusic ? bgMusic.querySelector('source') : null;
-      return (sourceEl && sourceEl.src) || (bgMusic && bgMusic.currentSrc) || (bgMusic && bgMusic.src) || '';
-    };
-
-    const stopSynthFallbackMusic = () => {
-      isSynthMusicPlaying = false;
-      if (synthMelodyTimer) {
-        clearTimeout(synthMelodyTimer);
-        synthMelodyTimer = null;
-      }
-    };
-
-    const startSynthFallbackMusic = async () => {
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return false;
-
-      if (!audioCtxInstance) {
-        audioCtxInstance = new AudioCtx();
-      }
-      if (audioCtxInstance.state === 'suspended') {
-        try {
-          await audioCtxInstance.resume();
-        } catch (e) {}
-      }
-
-      stopSynthFallbackMusic();
-      isSynthMusicPlaying = true;
-
-      // Soft warm harp/chime motif in D major for wedding ambiance
-      const notes = [
-        293.66, 369.99, 440.00, 587.33,
-        493.88, 440.00, 369.99, 329.63,
-        293.66, 369.99, 440.00, 659.25,
-        587.33, 440.00, 369.99, 293.66,
-      ];
-      let stepIndex = 0;
-      const startEpoch = Date.now();
-      const MAX_SYNTH_MS = 150000; // 2:30 loop
-
-      const playStep = () => {
-        if (!isSynthMusicPlaying || !audioCtxInstance) return;
-        if (Date.now() - startEpoch >= MAX_SYNTH_MS) {
-          startSynthFallbackMusic();
-          return;
-        }
-
-        try {
-          const now = audioCtxInstance.currentTime;
-          const freq = notes[stepIndex % notes.length];
-          const osc = audioCtxInstance.createOscillator();
-          const subOsc = audioCtxInstance.createOscillator();
-          const gain = audioCtxInstance.createGain();
-
-          osc.type = 'sine';
-          osc.frequency.setValueAtTime(freq, now);
-
-          subOsc.type = 'triangle';
-          subOsc.frequency.setValueAtTime(freq * 0.5, now);
-
-          gain.gain.setValueAtTime(0.0001, now);
-          gain.gain.exponentialRampToValueAtTime(0.08, now + 0.08);
-          gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.95);
-
-          osc.connect(gain);
-          subOsc.connect(gain);
-          gain.connect(audioCtxInstance.destination);
-
-          osc.start(now);
-          subOsc.start(now);
-          osc.stop(now + 1.0);
-          subOsc.stop(now + 1.0);
-        } catch (err) {}
-
-        stepIndex += 1;
-        synthMelodyTimer = setTimeout(playStep, 520);
-      };
-
-      playStep();
-      return true;
-    };
-
-    const preloadWebAudioTrack = async () => {
-      const url = getMusicUrl();
-      if (!url) return null;
-      if (audioBufferCache) return audioBufferCache;
-      if (audioBufferLoading) return audioBufferLoading;
-
-      audioBufferLoading = (async () => {
-        try {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (!AudioCtx) return null;
-          if (!audioCtxInstance) {
-            audioCtxInstance = new AudioCtx();
-          }
-          const resp = await fetch(url, { mode: 'cors', cache: 'force-cache' });
-          if (!resp.ok) return null;
-          const arrBuf = await resp.arrayBuffer();
-          const decoded = await audioCtxInstance.decodeAudioData(arrBuf);
-          audioBufferCache = decoded;
-          return decoded;
-        } catch (err) {
-          return null;
-        } finally {
-          audioBufferLoading = null;
-        }
-      })();
-
-      return audioBufferLoading;
-    };
-
-    const stopWebAudioTrack = () => {
-      if (webAudioLoopTimer) {
-        clearTimeout(webAudioLoopTimer);
-        webAudioLoopTimer = null;
-      }
-      if (webAudioSourceNode) {
-        try {
-          if (audioCtxInstance) {
-            webAudioStartOffset += Math.max(0, audioCtxInstance.currentTime - webAudioStartedAt);
-          }
-          webAudioSourceNode.onended = null;
-          webAudioSourceNode.stop();
-        } catch (e) {}
-        try {
-          webAudioSourceNode.disconnect();
-        } catch (e) {}
-        webAudioSourceNode = null;
-      }
-    };
-
-    const playViaWebAudio = async (offsetSec = 0) => {
-      const MAX_MUSIC_SECONDS = 150;
-      const AudioCtx = window.AudioContext || window.webkitAudioContext;
-      if (!AudioCtx) return false;
-
-      if (!audioCtxInstance) {
-        audioCtxInstance = new AudioCtx();
-      }
-      if (audioCtxInstance.state === 'suspended') {
-        try {
-          await audioCtxInstance.resume();
-        } catch (e) {}
-      }
-
-      const buffer = audioBufferCache || (await preloadWebAudioTrack());
-      if (!buffer) return false;
-
-      stopWebAudioTrack();
-
-      const maxPlayable = Math.min(buffer.duration, MAX_MUSIC_SECONDS);
-      let safeOffset = Number.isFinite(offsetSec) && offsetSec >= 0 ? offsetSec : 0;
-      if (safeOffset >= maxPlayable - 0.1) safeOffset = 0;
-
-      const source = audioCtxInstance.createBufferSource();
-      source.buffer = buffer;
-
-      const gain = audioCtxInstance.createGain();
-      gain.gain.value = 1.0;
-
-      source.connect(gain);
-      gain.connect(audioCtxInstance.destination);
-
-      const segmentDuration = Math.max(0.2, maxPlayable - safeOffset);
-      webAudioSourceNode = source;
-      webAudioGainNode = gain;
-      webAudioStartOffset = safeOffset;
-      webAudioStartedAt = audioCtxInstance.currentTime;
-
-      source.start(0, safeOffset, segmentDuration);
-
-      webAudioLoopTimer = setTimeout(() => {
-        if (webAudioSourceNode === source) {
-          playViaWebAudio(0).catch(() => {});
-        }
-      }, Math.round(segmentDuration * 1000));
-
-      return true;
+    const setMusicUi = (playing) => {
+      const btn = document.getElementById('musicToggleBtn');
+      if (btn) btn.classList.toggle('playing', Boolean(playing));
     };
 
     const startBackgroundMusic = () => {
       const bgMusic = document.getElementById('bgMusicPlayer');
       const toggleBtn = document.getElementById('musicToggleBtn');
-      const iconEl = document.getElementById('musicStatusIcon');
-      const textEl = document.getElementById('musicStatusText');
       if (!bgMusic) return;
 
-      const MAX_MUSIC_SECONDS = 150;
-
-      const loopSegment = () => {
-        if (bgMusic.currentTime >= MAX_MUSIC_SECONDS) {
-          bgMusic.currentTime = 0;
-          if (bgMusic.paused) {
-            bgMusic.play().catch(() => {});
-          }
-        }
-      };
-
-      if (!bgMusic.dataset.segmentBound) {
-        bgMusic.dataset.segmentBound = 'true';
+      if (!bgMusic.dataset.bound) {
+        bgMusic.dataset.bound = 'true';
         bgMusic.loop = false;
-        bgMusic.addEventListener('timeupdate', loopSegment);
-        bgMusic.addEventListener('ended', () => {
-          bgMusic.currentTime = 0;
-          bgMusic.play().catch(() => {});
+
+        const finishMusic = () => {
+          musicFinished = true;
+          bgMusic.pause();
+          setMusicUi(false);
+        };
+
+        bgMusic.addEventListener('timeupdate', () => {
+          if (bgMusic.currentTime >= MAX_MUSIC_SECONDS) finishMusic();
         });
-      }
-
-      const updateUi = (playing) => {
-        if (toggleBtn) toggleBtn.classList.toggle('playing', Boolean(playing));
-      };
-
-      const ensureAnySoundPlays = async () => {
-        // Start instant zero-latency melody first so there is never a 4s loading silence
-        if (!isSynthMusicPlaying && !webAudioSourceNode) {
-          await startSynthFallbackMusic();
-          updateUi(true);
-        }
-
-        // Upgrade seamlessly to the full decoded audio track as soon as it finishes buffering
-        const buffer = audioBufferCache || (await preloadWebAudioTrack());
-        if (buffer) {
-          stopSynthFallbackMusic();
-          const ok = await playViaWebAudio(0);
-          if (ok) {
-            updateUi(true);
-            return true;
-          }
-        }
-        return isSynthMusicPlaying;
-      };
-
-      try {
-        const AudioCtx = window.AudioContext || window.webkitAudioContext;
-        if (AudioCtx) {
-          if (!audioCtxInstance) audioCtxInstance = new AudioCtx();
-          if (audioCtxInstance.state === 'suspended') {
-            audioCtxInstance.resume().catch(() => {});
-          }
-        }
-      } catch (e) {}
-
-      try {
-        bgMusic.muted = false;
-        bgMusic.volume = 1.0;
-        if (bgMusic.readyState < 2) {
-          bgMusic.preload = 'auto';
-          bgMusic.load();
-        }
-        if (bgMusic.currentTime >= MAX_MUSIC_SECONDS) {
-          bgMusic.currentTime = 0;
-        }
-        const playPromise = bgMusic.play();
-        if (playPromise && typeof playPromise.then === 'function') {
-          playPromise
-            .then(() => {
-              updateUi(true);
-            })
-            .catch(() => {
-              ensureAnySoundPlays();
-            });
-        } else {
-          if (bgMusic.paused) {
-            ensureAnySoundPlays();
-          } else {
-            updateUi(true);
-          }
-        }
-      } catch (e) {
-        ensureAnySoundPlays();
+        bgMusic.addEventListener('ended', finishMusic);
+        bgMusic.addEventListener('play', () => setMusicUi(true));
+        bgMusic.addEventListener('pause', () => setMusicUi(false));
       }
 
       if (toggleBtn && !toggleBtn.dataset.bound) {
         toggleBtn.dataset.bound = 'true';
         toggleBtn.addEventListener('click', (e) => {
           e.stopPropagation();
-          const isWebAudioPlaying = Boolean(webAudioSourceNode);
-          const isHtmlAudioPlaying = !bgMusic.paused;
-          const isAnyPlaying = isWebAudioPlaying || isHtmlAudioPlaying || isSynthMusicPlaying;
-
-          if (isAnyPlaying) {
-            if (isWebAudioPlaying) stopWebAudioTrack();
-            if (isHtmlAudioPlaying) bgMusic.pause();
-            if (isSynthMusicPlaying) stopSynthFallbackMusic();
-            updateUi(false);
+          if (!bgMusic.paused) {
+            musicPausedByUser = true;
+            bgMusic.pause();
           } else {
-            const currentPos = webAudioStartOffset >= MAX_MUSIC_SECONDS ? 0 : webAudioStartOffset;
-            if (bgMusic.currentTime >= MAX_MUSIC_SECONDS) {
+            musicPausedByUser = false;
+            if (musicFinished || bgMusic.currentTime >= MAX_MUSIC_SECONDS) {
               bgMusic.currentTime = 0;
+              musicFinished = false;
             }
             bgMusic.muted = false;
-            bgMusic
-              .play()
-              .then(() => updateUi(true))
-              .catch(() => {
-                playViaWebAudio(currentPos).then((ok) => {
-                  if (ok) {
-                    updateUi(true);
-                  } else {
-                    startSynthFallbackMusic().then((sOk) => updateUi(sOk));
-                  }
-                });
-              });
+            bgMusic.play().catch(() => {});
           }
         });
       }
+
+      // Never restart if it already played to the end, was paused by the user, or is playing
+      if (musicFinished || musicPausedByUser || !bgMusic.paused) return;
+
+      bgMusic.muted = false;
+      bgMusic.volume = 1.0;
+      bgMusic.play().catch(() => {});
     };
 
     function initEnvelope() {
@@ -1441,15 +1181,6 @@
 
       const instantTouchStart = (e) => {
         if (started) return;
-        try {
-          const AudioCtx = window.AudioContext || window.webkitAudioContext;
-          if (AudioCtx) {
-            if (!audioCtxInstance) audioCtxInstance = new AudioCtx();
-            if (audioCtxInstance.state === 'suspended') {
-              audioCtxInstance.resume().catch(() => {});
-            }
-          }
-        } catch (err) {}
         startVideoAndSound();
       };
 
@@ -1805,7 +1536,6 @@
         bgMusic.load();
       }
       startBackgroundMusic();
-      preloadWebAudioTrack();
 
       // Priority 2: Begin loading envelope video shortly after audio initialization starts
       const openingVideo = document.getElementById('openingVideoPlayer');
@@ -1831,7 +1561,7 @@
       // خيار احتياطي: إذا حظر المتصفح التشغيل التلقائي، تبدأ فوراً مع أول لمسة أو نقرة في أي مكان
       const unlockMusicOnFirstInteraction = () => {
         const musicEl = document.getElementById('bgMusicPlayer');
-        const isPlaying = (musicEl && !musicEl.paused) || Boolean(webAudioSourceNode) || isSynthMusicPlaying;
+        const isPlaying = musicEl && !musicEl.paused;
         if (!isPlaying) {
           startBackgroundMusic();
         }
@@ -1846,3 +1576,4 @@
   </script>
 </body>
 </html>
+     
